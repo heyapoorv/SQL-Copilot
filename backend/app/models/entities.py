@@ -96,6 +96,8 @@ class User(Base):
     password_hash = Column(Text, nullable=False)
     tenant_id = Column(String(128), nullable=False, default="default", index=True)
     role = Column(String(32), nullable=False, default="admin")
+    is_superuser = Column(Boolean, nullable=False, default=False)
+    is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, default=_utc_now_naive, nullable=False)
 
 
@@ -135,6 +137,7 @@ class PendingWriteAction(Base):
     id = Column(String(64), primary_key=True)
     tenant_id = Column(String(128), nullable=False, default="default", index=True)
     user_id = Column(String(128), nullable=False, default="local-dev")
+    proposed_by_email = Column(String(255), nullable=True)
     session_id = Column(String(128), nullable=False, index=True)
     connection_id = Column(String(64), nullable=False, default="default")
     dialect = Column(String(32), nullable=False, default="postgresql")
@@ -146,6 +149,36 @@ class PendingWriteAction(Base):
     primary_keys_json = Column(JSON, nullable=True)
     backup_rows_json = Column(JSON, nullable=True)
     status = Column(String(32), nullable=False, default="pending", index=True)
+    decided_by_user_id = Column(String(64), nullable=True)
+    decided_by_email = Column(String(255), nullable=True)
     error = Column(Text, nullable=True)
     created_at = Column(DateTime, default=_utc_now_naive, nullable=False)
     decided_at = Column(DateTime, nullable=True)
+
+
+class WorkspaceInvite(Base):
+    __tablename__ = "workspace_invites"
+
+    id = Column(String(64), primary_key=True)
+    workspace_id = Column(String(64), ForeignKey("workspaces.id"), nullable=False, index=True)
+    email = Column(String(255), nullable=False, index=True)
+    role = Column(String(32), nullable=False, default="analyst")
+    invited_by_email = Column(String(255), nullable=True)
+    status = Column(String(32), nullable=False, default="pending", index=True)
+    created_at = Column(DateTime, default=_utc_now_naive, nullable=False)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id = Column(String(64), primary_key=True)
+    tenant_id = Column(String(128), nullable=False, default="default", index=True)
+    user_id = Column(String(64), nullable=False, default="local-dev", index=True)
+    user_email = Column(String(255), nullable=True)
+    user_role = Column(String(32), nullable=False, default="admin")
+    action = Column(String(64), nullable=False, index=True)
+    resource_type = Column(String(64), nullable=True)
+    resource_id = Column(String(128), nullable=True)
+    status = Column(String(32), nullable=False, default="success")
+    details_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=_utc_now_naive, nullable=False, index=True)

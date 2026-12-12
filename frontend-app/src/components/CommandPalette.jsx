@@ -9,6 +9,7 @@ import {
   History,
   Network,
   Settings,
+  ShieldCheck,
   RotateCcw,
   ArrowRight,
 } from 'lucide-react';
@@ -27,7 +28,8 @@ const NAV_ACTIONS = [
 export default function CommandPalette({ open, onClose }) {
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
-  const { activeConnection, setActiveConnection, clearConversation } = useAppStore();
+  const { activeConnection, setActiveConnection, clearConversation, currentUser } = useAppStore();
+  const isAdminOrSuper = currentUser?.role === 'admin' || currentUser?.is_superuser;
 
   const { data: connData } = useQuery({
     queryKey: ['connections'],
@@ -64,7 +66,19 @@ export default function CommandPalette({ open, onClose }) {
     },
   ];
 
-  const allItems = [...quickActions, ...NAV_ACTIONS, ...connections].filter(
+  const adminActions = isAdminOrSuper
+    ? [
+        {
+          id: 'nav-admin',
+          label: 'Go to Admin & Audit',
+          path: '/admin',
+          icon: ShieldCheck,
+          category: 'Navigation',
+        },
+      ]
+    : [];
+
+  const allItems = [...quickActions, ...NAV_ACTIONS, ...adminActions, ...connections].filter(
     (item) => !q || item.label.toLowerCase().includes(q) || item.category.toLowerCase().includes(q)
   );
 

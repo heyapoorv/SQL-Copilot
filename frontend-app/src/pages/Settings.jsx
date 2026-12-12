@@ -87,7 +87,36 @@ export default function Settings() {
     mutationFn: (payload) => workspaceService.inviteMember(activeWsId, payload),
     onSuccess: (res) => {
       setInviteEmail('');
-      toast.success(`Added ${res.member.email} as ${res.member.role}.`);
+      if (res.status === 'updated_member') {
+        toast.success(`Updated ${res.member.email} to ${res.member.role}.`);
+      } else {
+        toast.success(`Invitation sent to ${res.invite?.email || 'teammate'}. They can accept once signed in.`);
+      }
+      queryClient.invalidateQueries({ queryKey: ['workspaceMembers', activeWsId] });
+      queryClient.invalidateQueries({ queryKey: ['myInvites'] });
+    },
+  });
+
+  const updateMemberRoleMutation = useMutation({
+    mutationFn: ({ userId, role }) => workspaceService.updateMemberRole(activeWsId, userId, { role }),
+    onSuccess: (res) => {
+      toast.success(`Updated member role to ${res.role}.`);
+      queryClient.invalidateQueries({ queryKey: ['workspaceMembers', activeWsId] });
+    },
+  });
+
+  const removeMemberMutation = useMutation({
+    mutationFn: (userId) => workspaceService.removeMember(activeWsId, userId),
+    onSuccess: () => {
+      toast.success('Member removed.');
+      queryClient.invalidateQueries({ queryKey: ['workspaceMembers', activeWsId] });
+    },
+  });
+
+  const revokeInviteMutation = useMutation({
+    mutationFn: (inviteId) => workspaceService.revokeInvite(activeWsId, inviteId),
+    onSuccess: () => {
+      toast.success('Pending invite revoked.');
       queryClient.invalidateQueries({ queryKey: ['workspaceMembers', activeWsId] });
     },
   });
@@ -183,6 +212,10 @@ export default function Settings() {
   const rules = rulesData?.rules || [];
   const workspaces = wsData?.workspaces || [];
   const members = membersData?.members || [];
+  const pendingInvites = membersData?.pending_invites || [];
+  const userRole = currentUser?.role || 'admin';
+  const isAdmin = userRole === 'admin';
+  const canAnalyze = userRole !== 'viewer';
 
   return (
     <div className="p-8 h-full overflow-y-auto bg-background">
@@ -258,50 +291,110 @@ export default function Settings() {
             <div className="pt-3 border-t border-white/10 space-y-3">
               <div className="text-xs font-semibold uppercase text-on-card flex items-center gap-1.5">
                 <Users className="w-3.5 h-3.5" />
-                Workspace Members
+                Workspace Members ({members.length})
               </div>
               <div className="space-y-1.5">
                 {members.map((m) => (
                   <div
                     key={m.user_id}
-                    className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-white/[0.03] border border-white/[0.06]"
+                    className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-white/[0.03] border border-white/[0.06] gap-2"
                   >
-                    <span className="text-white">
+                    <span className="text-white truncate">
                       {m.full_name} <span className="text-on-card">({m.email})</span>
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-white/10 text-primary uppercase font-semibold">
-                      {m.role}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {isAdmin ? (
+                        <>
+                          <select
+                            value={m.role}
+                            onChange={(e) =>
+                              updateMemberRoleMutation.mutate({ userId: m.user_id, role: e.target.value })
+                            }
+                            disabled={updateMemberRoleMutation.isPending}
+                            className="bg-surface border border-white/10 text-white rounded px-2 py-0.5 text-[11px]"
+                          >
+                            <option value="admin">admin</option>
+                            <option value="analyst">analyst</option>
+                            <option value="viewer">viewer</option>
+                          </select>
+                          <button
+                            onClick={() => removeMemberMutation.mutate(m.user_id)}
+                            disabled={removeMemberMutation.isPending}
+                            className="p-1 rounded text-on-card hover:text-error hover:bg-error/10"
+                            title="Remove member"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded bg-white/10 text-primary uppercase font-semibold">
+                          {m.role}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
-              <div className="flex gap-2">
-                <input
-                  type="email"
-                  value={inviteEmail}
-                  onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="Invite registered user by email..."
-                  className="flex-1 bg-surface border border-white/10 text-white rounded-lg px-3 py-2 text-xs focus:border-primary focus:outline-none"
-                />
-                <select
-                  value={inviteRole}
-                  onChange={(e) => setInviteRole(e.target.value)}
-                  className="bg-surface border border-white/10 text-white rounded-lg px-2.5 py-2 text-xs focus:border-primary focus:outline-none"
-                >
-                  <option value="analyst">Analyst</option>
-                  <option value="viewer">Viewer</option>
-                  <option value="admin">Admin</option>
-                </select>
-                <button
-                  onClick={() =>
-                    inviteMemberMutation.mutate({ email: inviteEmail.trim(), role: inviteRole })
-                  }
-                  disabled={!inviteEmail.trim() || inviteMemberMutation.isPending}
-                  className="px-3 py-2 rounded-lg bg-accent text-white text-xs font-semibold disabled:opacity-50"
-                >
-                  Add
-                </button>
-              </div>
+
+              {pendingInvites.length > 0 && (
+                <div className="space-y-1.5 pt-2">
+                  <div className="text-[11px] font-semibold uppercase text-warning">
+                    Pending Invitations (awaiting signup)
+                  </div>
+                  {pendingInvites.map((inv) => (
+                    <div
+                      key={inv.id}
+                      className="flex items-center justify-between text-xs px-3 py-1.5 rounded-lg bg-warning/10 border border-warning/25"
+                    >
+                      <span className="text-white font-mono">
+                        {inv.email} <span className="text-warning">({inv.role})</span>
+                      </span>
+                      {isAdmin && (
+                        <button
+                          onClick={() => revokeInviteMutation.mutate(inv.id)}
+                          className="text-[11px] text-error hover:underline"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {isAdmin ? (
+                <div className="flex gap-2">
+                  <input
+                    type="email"
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    placeholder="Invite teammate by email (works before or after signup)..."
+                    className="flex-1 bg-surface border border-white/10 text-white rounded-lg px-3 py-2 text-xs focus:border-primary focus:outline-none"
+                  />
+                  <select
+                    value={inviteRole}
+                    onChange={(e) => setInviteRole(e.target.value)}
+                    className="bg-surface border border-white/10 text-white rounded-lg px-2.5 py-2 text-xs focus:border-primary focus:outline-none"
+                  >
+                    <option value="analyst">Analyst</option>
+                    <option value="viewer">Viewer</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                  <button
+                    onClick={() =>
+                      inviteMemberMutation.mutate({ email: inviteEmail.trim(), role: inviteRole })
+                    }
+                    disabled={!inviteEmail.trim() || inviteMemberMutation.isPending}
+                    className="px-3 py-2 rounded-lg bg-accent text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    Invite
+                  </button>
+                </div>
+              ) : (
+                <p className="text-[11px] text-on-card">
+                  Only workspace Admins can invite members or modify roles.
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -313,27 +406,29 @@ export default function Settings() {
               <Database className="w-5 h-5 text-primary" />
               Database Connections
             </h2>
-            <div>
-              <input
-                ref={uploadInputRef}
-                type="file"
-                accept=".csv,.xlsx,.xls,.parquet"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) uploadDatasetMutation.mutate(file);
-                  e.target.value = '';
-                }}
-              />
-              <button
-                onClick={() => uploadInputRef.current?.click()}
-                disabled={uploadDatasetMutation.isPending}
-                className="px-3 py-1.5 rounded-lg bg-accent/20 hover:bg-accent/30 text-accent text-xs font-semibold inline-flex items-center gap-1.5"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                {uploadDatasetMutation.isPending ? 'Uploading...' : 'Upload CSV / Excel / Parquet'}
-              </button>
-            </div>
+            {canAnalyze && (
+              <div>
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept=".csv,.xlsx,.xls,.parquet"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) uploadDatasetMutation.mutate(file);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  onClick={() => uploadInputRef.current?.click()}
+                  disabled={uploadDatasetMutation.isPending}
+                  className="px-3 py-1.5 rounded-lg bg-accent/20 hover:bg-accent/30 text-accent text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  {uploadDatasetMutation.isPending ? 'Uploading...' : 'Upload CSV / Excel / Parquet'}
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="space-y-2">
@@ -363,7 +458,7 @@ export default function Settings() {
                     <div className="text-xs font-mono text-on-card truncate">{conn.masked_url}</div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    {!conn.is_default && (
+                    {isAdmin && !conn.is_default && (
                       <button
                         onClick={() =>
                           toggleReadOnlyMutation.mutate({ id: conn.id, read_only: !conn.read_only })
@@ -383,7 +478,7 @@ export default function Settings() {
                       {isActive && <Check className="w-3.5 h-3.5" />}
                       {isActive ? 'Active' : 'Use'}
                     </button>
-                    {!conn.is_default && (
+                    {isAdmin && !conn.is_default && (
                       <button
                         onClick={() => deleteConnMutation.mutate(conn.id)}
                         className="p-1.5 rounded-lg bg-red-500/20 text-red-400 hover:bg-red-500/30"
@@ -398,61 +493,67 @@ export default function Settings() {
             })}
           </div>
 
-          <div className="pt-3 border-t border-white/10 space-y-3">
-            <div className="text-xs font-semibold uppercase text-on-card">
-              Add External Database (PostgreSQL, MySQL, MongoDB, DuckDB)
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <input
-                type="text"
-                value={connName}
-                onChange={(e) => setConnName(e.target.value)}
-                placeholder="Name (e.g. Sales Postgres or Orders Mongo)"
-                className="bg-surface border border-white/10 text-white rounded-lg px-3 py-2 text-sm focus:border-primary focus:outline-none"
-              />
-              <input
-                type="password"
-                value={connUrl}
-                onChange={(e) => setConnUrl(e.target.value)}
-                placeholder="postgresql+asyncpg://... | mysql+aiomysql://... | mongodb://..."
-                className="bg-surface border border-white/10 text-white rounded-lg px-3 py-2 text-sm font-mono focus:border-primary focus:outline-none"
-              />
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <label className="inline-flex items-center gap-2 text-xs text-on-card cursor-pointer">
+          {isAdmin ? (
+            <div className="pt-3 border-t border-white/10 space-y-3">
+              <div className="text-xs font-semibold uppercase text-on-card">
+                Add External Database (PostgreSQL, MySQL, MongoDB, DuckDB)
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <input
-                  type="checkbox"
-                  checked={connReadOnly}
-                  onChange={(e) => setConnReadOnly(e.target.checked)}
-                  className="rounded border-white/20 bg-black/30"
+                  type="text"
+                  value={connName}
+                  onChange={(e) => setConnName(e.target.value)}
+                  placeholder="Name (e.g. Sales Postgres or Orders Mongo)"
+                  className="bg-surface border border-white/10 text-white rounded-lg px-3 py-2 text-sm focus:border-primary focus:outline-none"
                 />
-                Read-only (uncheck to allow Human-in-the-Loop CRUD writes)
-              </label>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => testConnMutation.mutate(connUrl)}
-                  disabled={!connUrl.trim() || testConnMutation.isPending}
-                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs text-white disabled:opacity-50"
-                >
-                  {testConnMutation.isPending ? 'Testing...' : 'Test Connection'}
-                </button>
-                <button
-                  onClick={() =>
-                    createConnMutation.mutate({
-                      name: connName.trim(),
-                      connection_url: connUrl.trim(),
-                      read_only: connReadOnly,
-                    })
-                  }
-                  disabled={!connName.trim() || !connUrl.trim() || createConnMutation.isPending}
-                  className="px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-hover text-xs font-semibold text-white inline-flex items-center gap-1 disabled:opacity-50"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Save Connection
-                </button>
+                <input
+                  type="password"
+                  value={connUrl}
+                  onChange={(e) => setConnUrl(e.target.value)}
+                  placeholder="postgresql+asyncpg://... | mysql+aiomysql://... | mongodb://..."
+                  className="bg-surface border border-white/10 text-white rounded-lg px-3 py-2 text-sm font-mono focus:border-primary focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 text-xs text-on-card cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={connReadOnly}
+                    onChange={(e) => setConnReadOnly(e.target.checked)}
+                    className="rounded border-white/20 bg-black/30"
+                  />
+                  Read-only (uncheck to allow Human-in-the-Loop CRUD writes)
+                </label>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => testConnMutation.mutate(connUrl)}
+                    disabled={!connUrl.trim() || testConnMutation.isPending}
+                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs text-white disabled:opacity-50"
+                  >
+                    {testConnMutation.isPending ? 'Testing...' : 'Test Connection'}
+                  </button>
+                  <button
+                    onClick={() =>
+                      createConnMutation.mutate({
+                        name: connName.trim(),
+                        connection_url: connUrl.trim(),
+                        read_only: connReadOnly,
+                      })
+                    }
+                    disabled={!connName.trim() || !connUrl.trim() || createConnMutation.isPending}
+                    className="px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-hover text-xs font-semibold text-white inline-flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Save Connection
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="pt-3 border-t border-white/10 text-xs text-on-card">
+              Only workspace Admins can add, remove, or enable writes on database connections.
+            </div>
+          )}
         </div>
 
         {/* Business Rules / Semantic Glossary */}
@@ -472,49 +573,53 @@ export default function Settings() {
                   <div className="text-sm font-semibold text-white">{r.title}</div>
                   <div className="text-xs text-on-card mt-0.5">{r.rule_text}</div>
                 </div>
-                <button
-                  onClick={() => deleteRuleMutation.mutate(r.id)}
-                  className="p-1.5 rounded-lg bg-red-500/20 text-red-400 hover:bg-red-500/30 shrink-0"
-                  title="Delete rule"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                {canAnalyze && (
+                  <button
+                    onClick={() => deleteRuleMutation.mutate(r.id)}
+                    className="p-1.5 rounded-lg bg-red-500/20 text-red-400 hover:bg-red-500/30 shrink-0"
+                    title="Delete rule"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             ))}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 pt-2 border-t border-white/10">
-            <input
-              type="text"
-              value={ruleTitle}
-              onChange={(e) => setRuleTitle(e.target.value)}
-              placeholder="Rule title (e.g. Net Revenue Definition)"
-              className="bg-surface border border-white/10 text-white rounded-lg px-3 py-2 text-sm focus:border-primary focus:outline-none"
-            />
-            <textarea
-              value={ruleText}
-              onChange={(e) => setRuleText(e.target.value)}
-              rows={2}
-              placeholder="Rule instruction (e.g. Always filter WHERE deleted_at IS NULL and status = 'paid')"
-              className="bg-surface border border-white/10 text-white rounded-lg px-3 py-2 text-sm focus:border-primary focus:outline-none"
-            />
-            <div className="flex justify-end">
-              <button
-                onClick={() =>
-                  createRuleMutation.mutate({
-                    connection_id: activeConnection,
-                    title: ruleTitle.trim(),
-                    rule_text: ruleText.trim(),
-                  })
-                }
-                disabled={!ruleTitle.trim() || !ruleText.trim() || createRuleMutation.isPending}
-                className="px-3 py-1.5 rounded-lg bg-accent hover:opacity-90 text-xs font-semibold text-white inline-flex items-center gap-1 disabled:opacity-50"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add Rule
-              </button>
+          {canAnalyze && (
+            <div className="grid grid-cols-1 gap-3 pt-2 border-t border-white/10">
+              <input
+                type="text"
+                value={ruleTitle}
+                onChange={(e) => setRuleTitle(e.target.value)}
+                placeholder="Rule title (e.g. Net Revenue Definition)"
+                className="bg-surface border border-white/10 text-white rounded-lg px-3 py-2 text-sm focus:border-primary focus:outline-none"
+              />
+              <textarea
+                value={ruleText}
+                onChange={(e) => setRuleText(e.target.value)}
+                rows={2}
+                placeholder="Rule instruction (e.g. Always filter WHERE deleted_at IS NULL and status = 'paid')"
+                className="bg-surface border border-white/10 text-white rounded-lg px-3 py-2 text-sm focus:border-primary focus:outline-none"
+              />
+              <div className="flex justify-end">
+                <button
+                  onClick={() =>
+                    createRuleMutation.mutate({
+                      connection_id: activeConnection,
+                      title: ruleTitle.trim(),
+                      rule_text: ruleText.trim(),
+                    })
+                  }
+                  disabled={!ruleTitle.trim() || !ruleText.trim() || createRuleMutation.isPending}
+                  className="px-3 py-1.5 rounded-lg bg-accent hover:opacity-90 text-xs font-semibold text-white inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Rule
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Copilot Preferences */}

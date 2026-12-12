@@ -12,6 +12,7 @@ from sqlalchemy import select
 from app.agents.memory import MemoryAgent
 from app.core.config import settings
 from app.core.security import AuthContext, require_roles
+from app.services.audit_service import record_audit_event
 from app.graph.graph import app_graph
 from app.models.entities import BusinessRule, QueryHistoryRecord, WorkflowLog
 from app.services.connection_manager import connection_manager
@@ -120,7 +121,11 @@ async def _load_business_rules(tenant_id: str, connection_id: str) -> str:
 
 
 async def generate_sse_events(
-    request: ChatRequest, tenant_id: str, user_id: str = "local-dev"
+    request: ChatRequest,
+    tenant_id: str,
+    user_id: str = "local-dev",
+    user_email: Optional[str] = None,
+    user_role: str = "admin",
 ) -> AsyncGenerator[str, None]:
     """Generates Server Sent Events based on tenant-scoped LangGraph node execution."""
     resolved_dialect = request.dialect or await connection_manager.get_dialect(
@@ -141,6 +146,7 @@ async def generate_sse_events(
             "session_id": request.conversation_id,
             "tenant_id": tenant_id,
             "user_id": user_id,
+            "user_email": user_email,
             "connection_id": request.connection_id or "default",
             "dialect": resolved_dialect,
         },
@@ -215,6 +221,21 @@ async def generate_sse_events(
                         request.question,
                         final_payload,
                     )
+                    await record_audit_event(
+                        action="chat.query",
+                        tenant_id=tenant_id,
+                        user_id=user_id,
+                        user_email=user_email,
+                        user_role=user_role,
+                        resource_type="session",
+                        resource_id=request.conversation_id,
+                        status="success" if final_payload.get("success", True) else "failed",
+                        details={
+                            "intent": current_intent,
+                            "connection_id": request.connection_id or "default",
+                            "has_pending_write": bool(final_payload.get("pending_action")),
+                        },
+                    )
 
                     yield f"event: completed\ndata: {json.dumps(final_payload, cls=CustomJSONEncoder)}\n\n"
 
@@ -248,7 +269,13 @@ async def chat_endpoint(
         raise HTTPException(status_code=404, detail=str(exc))
 
     return StreamingResponse(
-        generate_sse_events(request, tenant_id=auth.tenant_id, user_id=auth.user_id),
+        generate_sse_events(
+            request,
+            tenant_id=auth.tenant_id,
+            user_id=auth.user_id,
+            user_email=auth.email,
+            user_role=auth.role,
+        ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

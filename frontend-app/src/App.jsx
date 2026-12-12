@@ -16,6 +16,7 @@ const WorkflowMonitor = lazy(() => import('./pages/WorkflowMonitor'));
 const DatabaseExplorer = lazy(() => import('./pages/DatabaseExplorer'));
 const QueryHistory = lazy(() => import('./pages/QueryHistory'));
 const Settings = lazy(() => import('./pages/Settings'));
+const AdminConsole = lazy(() => import('./pages/AdminConsole'));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -62,6 +63,7 @@ function App() {
                 <Route path="/database" element={<DatabaseExplorer />} />
                 <Route path="/history" element={<QueryHistory />} />
                 <Route path="/settings" element={<Settings />} />
+                <Route path="/admin" element={<AdminConsole />} />
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

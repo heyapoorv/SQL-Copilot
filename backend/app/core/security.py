@@ -53,6 +53,7 @@ class AuthContext:
     role: str
     auth_type: str = "dev"
     email: Optional[str] = None
+    is_superuser: bool = False
 
 
 def effective_jwt_secret() -> Optional[str]:
@@ -87,6 +88,7 @@ def create_access_token(
     tenant_id: str = "default",
     role: str = "analyst",
     email: Optional[str] = None,
+    is_superuser: bool = False,
 ) -> str:
     secret = effective_jwt_secret()
     if not secret:
@@ -97,6 +99,7 @@ def create_access_token(
         "tenant_id": tenant_id,
         "role": role if role in ALLOWED_ROLES else "analyst",
         "email": email,
+        "is_superuser": bool(is_superuser),
         "iat": now,
         "exp": now + timedelta(minutes=settings.JWT_EXPIRY_MINUTES),
     }
@@ -118,6 +121,7 @@ def authenticate_bearer_token(token: str) -> AuthContext:
             tenant_id="default",
             role="admin",
             auth_type="static_token",
+            is_superuser=True,
         )
 
     secret = effective_jwt_secret()
@@ -142,6 +146,7 @@ def authenticate_bearer_token(token: str) -> AuthContext:
                 role=role,
                 auth_type="jwt",
                 email=payload.get("email"),
+                is_superuser=bool(payload.get("is_superuser", False)),
             )
         except (jwt.PyJWTError, ValueError) as exc:
             logger.warning(f"JWT authentication failed: {exc}")
@@ -176,7 +181,13 @@ def get_current_auth(request: Request) -> AuthContext:
             detail="Invalid or missing bearer token.",
         )
 
-    dev_ctx = AuthContext(user_id="local-dev", tenant_id="default", role="admin", auth_type="dev")
+    dev_ctx = AuthContext(
+        user_id="local-dev",
+        tenant_id="default",
+        role="admin",
+        auth_type="dev",
+        is_superuser=True,
+    )
     request.state.auth = dev_ctx
     return dev_ctx
 
@@ -191,6 +202,27 @@ def require_roles(*allowed_roles: str) -> Callable[[Request], AuthContext]:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Insufficient permissions for this operation.",
+            )
+        return ctx
+
+    return _dependency
+
+
+def is_super_admin_email(email: Optional[str]) -> bool:
+    """Returns True if email matches the configured platform super-admin account."""
+    target = (settings.SUPER_ADMIN_EMAIL or "").strip().lower()
+    return bool(target and email and email.strip().lower() == target)
+
+
+def require_superuser() -> Callable[[Request], AuthContext]:
+    """Dependency enforcing platform-wide super-admin privileges."""
+
+    def _dependency(request: Request) -> AuthContext:
+        ctx = get_current_auth(request)
+        if not (ctx.is_superuser or is_super_admin_email(ctx.email)):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Platform super-admin privileges are required.",
             )
         return ctx
 

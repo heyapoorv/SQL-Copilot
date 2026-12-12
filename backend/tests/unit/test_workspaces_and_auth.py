@@ -79,13 +79,22 @@ async def test_workspace_creation_switching_isolation_and_invites(monkeypatch, t
     assert ren.status_code == 200
     assert ren.json()["workspace"]["name"] == "Finance Analytics"
 
-    # Alice invites Bob to Finance Analytics as analyst
+    # Alice invites Bob to Finance Analytics as analyst -> Bob receives pending invite & accepts it
     inv = client.post(
         f"/api/v1/workspaces/{finance_id}/members",
         json={"email": "bob@ws.com", "role": "analyst"},
         headers=alice_finance_headers,
     )
     assert inv.status_code == 200
+    assert inv.json()["status"] == "invited"
+    invite_id = inv.json()["invite"]["id"]
+
+    bob_invites = client.get("/api/v1/workspaces/invites/mine", headers=bob_headers).json()["invites"]
+    assert len(bob_invites) == 1
+    assert bob_invites[0]["workspace_id"] == finance_id
+
+    acc = client.post(f"/api/v1/workspaces/invites/{invite_id}/accept", headers=bob_headers)
+    assert acc.status_code == 200
 
     # Bob switches into Finance Analytics and sees the Finance Rule
     bob_sw = client.post(f"/api/v1/workspaces/{finance_id}/switch", headers=bob_headers)

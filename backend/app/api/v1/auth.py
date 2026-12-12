@@ -8,9 +8,11 @@ from app.core.security import (
     create_access_token,
     get_current_auth,
     hash_password,
+    is_super_admin_email,
     verify_password,
 )
 from app.models.entities import User
+from app.services.audit_service import record_audit_event
 from app.tools.postgres import AsyncSessionLocal
 
 router = APIRouter()
@@ -43,6 +45,7 @@ async def register(request: RegisterRequest):
             uid = f"usr_{uuid.uuid4().hex[:12]}"
             tenant_id = "default" if user_count == 0 else f"ws_{uid}"
             role = "admin"
+            is_superuser = is_super_admin_email(email)
 
             user = User(
                 id=uid,
@@ -51,12 +54,31 @@ async def register(request: RegisterRequest):
                 password_hash=hash_password(request.password),
                 tenant_id=tenant_id,
                 role=role,
+                is_superuser=is_superuser,
+                is_active=True,
             )
             session.add(user)
             await session.flush()
             workspaces = await ensure_user_default_workspace(session, user)
+            await record_audit_event(
+                action="auth.register",
+                tenant_id=tenant_id,
+                user_id=uid,
+                user_email=email,
+                user_role=role,
+                resource_type="user",
+                resource_id=uid,
+                details={"is_superuser": is_superuser},
+                session=session,
+            )
 
-    token = create_access_token(user_id=uid, tenant_id=tenant_id, role=role, email=email)
+    token = create_access_token(
+        user_id=uid,
+        tenant_id=tenant_id,
+        role=role,
+        email=email,
+        is_superuser=is_superuser,
+    )
     return {
         "access_token": token,
         "token_type": "bearer",
@@ -66,6 +88,7 @@ async def register(request: RegisterRequest):
             "full_name": request.full_name.strip(),
             "tenant_id": tenant_id,
             "role": role,
+            "is_superuser": is_superuser,
         },
         "workspaces": workspaces,
     }
@@ -82,13 +105,32 @@ async def login(request: LoginRequest):
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Invalid email or password.",
                 )
+            if not user.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Account is disabled by an administrator.",
+                )
+            is_super = is_super_admin_email(user.email)
+            if bool(user.is_superuser) != is_super:
+                user.is_superuser = is_super
             workspaces = await ensure_user_default_workspace(session, user)
+            await record_audit_event(
+                action="auth.login",
+                tenant_id=user.tenant_id,
+                user_id=user.id,
+                user_email=user.email,
+                user_role=user.role,
+                resource_type="user",
+                resource_id=user.id,
+                session=session,
+            )
 
     token = create_access_token(
         user_id=user.id,
         tenant_id=user.tenant_id,
         role=user.role,
         email=user.email,
+        is_superuser=is_super,
     )
     return {
         "access_token": token,
@@ -99,6 +141,7 @@ async def login(request: LoginRequest):
             "full_name": user.full_name,
             "tenant_id": user.tenant_id,
             "role": user.role,
+            "is_superuser": is_super,
         },
         "workspaces": workspaces,
     }
@@ -110,13 +153,24 @@ async def get_me(auth: AuthContext = Depends(get_current_auth)):
         async with session.begin():
             user = (await session.execute(select(User).where(User.id == auth.user_id))).scalar_one_or_none()
             if user:
-                workspaces = await ensure_user_default_workspace(session, user)
+                if not user.is_active:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Account is disabled by an administrator.",
+                    )
+                is_super = is_super_admin_email(user.email)
+                if bool(user.is_superuser) != is_super:
+                    user.is_superuser = is_super
+                workspaces = await ensure_user_default_workspace(
+                    session, user, active_workspace_id=auth.tenant_id
+                )
                 return {
                     "user_id": user.id,
                     "email": user.email,
                     "full_name": user.full_name,
                     "tenant_id": auth.tenant_id,
                     "role": auth.role,
+                    "is_superuser": is_super,
                     "auth_type": auth.auth_type,
                     "workspaces": workspaces,
                 }
@@ -126,6 +180,7 @@ async def get_me(auth: AuthContext = Depends(get_current_auth)):
         "full_name": auth.user_id,
         "tenant_id": auth.tenant_id,
         "role": auth.role,
+        "is_superuser": bool(auth.is_superuser),
         "auth_type": auth.auth_type,
         "workspaces": [
             {"id": auth.tenant_id, "name": "Workspace", "role": auth.role, "is_active": True, "member_count": 1}

@@ -7,6 +7,7 @@ from sqlalchemy import desc, select
 from app.core.config import settings
 from app.core.security import AuthContext, get_current_auth, require_roles, sanitize_connection_error
 from app.models.entities import PendingWriteAction
+from app.services.audit_service import record_audit_event
 from app.services.chart_selector import ChartSelectorService
 from app.services.connection_manager import connection_manager
 from app.services.query_executor import QueryExecutorService
@@ -54,6 +55,13 @@ async def execute_query(
             chart_selector.determine_chart(result.get("columns", []), result.get("rows", []))
             if request.auto_visualize
             else {"type": "table"}
+        )
+        await record_audit_event(
+            action="query.execute",
+            auth=auth,
+            resource_type="connection",
+            resource_id=request.connection_id or "default",
+            details={"dialect": result.get("dialect"), "row_count": result.get("row_count")},
         )
         return {"success": True, "data": result, "visualization": visualization}
     except Exception as e:
@@ -112,6 +120,7 @@ async def propose_write_action(
                     id=action_id,
                     tenant_id=auth.tenant_id,
                     user_id=auth.user_id,
+                    proposed_by_email=auth.email,
                     session_id=request.conversation_id or "manual",
                     connection_id=cid,
                     dialect=connector.dialect,
@@ -121,6 +130,18 @@ async def propose_write_action(
                     estimated_rows=preview.get("estimated_rows"),
                     status="pending",
                 )
+            )
+            await record_audit_event(
+                action="hitl.propose",
+                auth=auth,
+                resource_type="pending_write",
+                resource_id=action_id,
+                details={
+                    "operation_type": preview["operation_type"],
+                    "target_table": preview.get("target_table") or "",
+                    "estimated_rows": preview.get("estimated_rows"),
+                },
+                session=session,
             )
 
     return {
@@ -164,8 +185,12 @@ async def list_pending_actions(auth: AuthContext = Depends(get_current_auth)):
                 "estimated_rows": r.estimated_rows,
                 "affected_rows": r.affected_rows,
                 "status": r.status,
+                "proposed_by_email": r.proposed_by_email or r.user_id,
+                "decided_by_email": r.decided_by_email,
+                "error": r.error,
                 "rollback_available": bool(r.status == "executed" and r.backup_rows_json),
                 "created_at": r.created_at.isoformat() if r.created_at else None,
+                "decided_at": r.decided_at.isoformat() if r.decided_at else None,
             }
             for r in rows
         ]
@@ -176,7 +201,7 @@ async def list_pending_actions(auth: AuthContext = Depends(get_current_auth)):
 async def confirm_write_action(
     action_id: str,
     body: Optional[ConfirmWriteRequest] = None,
-    auth: AuthContext = Depends(require_roles("admin", "analyst")),
+    auth: AuthContext = Depends(require_roles("admin")),
 ):
     """Human-in-the-Loop approval endpoint: captures pre-write backup and executes atomically."""
     req = body or ConfirmWriteRequest()
@@ -230,7 +255,18 @@ async def confirm_write_action(
                 ).scalar_one()
                 row.status = "failed"
                 row.error = sanitize_connection_error(exc)
+                row.decided_by_user_id = auth.user_id
+                row.decided_by_email = auth.email
                 row.decided_at = _utc_now_naive()
+                await record_audit_event(
+                    action="hitl.approve_failed",
+                    auth=auth,
+                    resource_type="pending_write",
+                    resource_id=action_id,
+                    status="failed",
+                    details={"error": row.error},
+                    session=session,
+                )
         raise HTTPException(status_code=400, detail=sanitize_connection_error(exc))
 
     backup_rows = exec_res.get("backup_rows") or []
@@ -255,7 +291,21 @@ async def confirm_write_action(
             row.primary_keys_json = primary_keys
             row.backup_rows_json = backup_rows
             row.status = "executed"
+            row.decided_by_user_id = auth.user_id
+            row.decided_by_email = auth.email
             row.decided_at = _utc_now_naive()
+            await record_audit_event(
+                action="hitl.approve_execute",
+                auth=auth,
+                resource_type="pending_write",
+                resource_id=action_id,
+                details={
+                    "operation_type": exec_res["operation_type"],
+                    "target_table": exec_res["target_table"],
+                    "affected_rows": exec_res["affected_rows"],
+                },
+                session=session,
+            )
 
     return {
         "success": True,
@@ -290,7 +340,20 @@ async def reject_write_action(
             if row.status != "pending":
                 raise HTTPException(status_code=409, detail=f"Action is already '{row.status}'.")
             row.status = "rejected"
+            row.decided_by_user_id = auth.user_id
+            row.decided_by_email = auth.email
             row.decided_at = _utc_now_naive()
+            await record_audit_event(
+                action="hitl.reject",
+                auth=auth,
+                resource_type="pending_write",
+                resource_id=action_id,
+                details={
+                    "operation_type": row.operation_type,
+                    "target_table": row.target_table,
+                },
+                session=session,
+            )
 
     return {"success": True, "action_id": action_id, "status": "rejected"}
 
@@ -298,7 +361,7 @@ async def reject_write_action(
 @router.post("/execute/rollback/{action_id}")
 async def rollback_write_action(
     action_id: str,
-    auth: AuthContext = Depends(require_roles("admin", "analyst")),
+    auth: AuthContext = Depends(require_roles("admin")),
 ):
     """Restores pre-write backed-up rows/documents for an executed HITL action."""
     async with AsyncSessionLocal() as session:
@@ -334,7 +397,21 @@ async def rollback_write_action(
                 await session.execute(select(PendingWriteAction).where(PendingWriteAction.id == action_id))
             ).scalar_one()
             fresh.status = "rolled_back"
+            fresh.decided_by_user_id = auth.user_id
+            fresh.decided_by_email = auth.email
             fresh.decided_at = _utc_now_naive()
+            await record_audit_event(
+                action="hitl.rollback",
+                auth=auth,
+                resource_type="pending_write",
+                resource_id=action_id,
+                details={
+                    "operation_type": row.operation_type,
+                    "target_table": row.target_table,
+                    "restored_rows": rb_res["restored_rows"],
+                },
+                session=session,
+            )
 
     return {
         "success": True,

@@ -97,7 +97,11 @@ export default function ChatCopilot() {
     setPendingAction,
     workflowState: agentState,
     setWorkflowState: setAgentState,
+    currentUser,
   } = useAppStore();
+  const userRole = currentUser?.role || 'admin';
+  const isAdmin = userRole === 'admin';
+  const isViewer = userRole === 'viewer';
 
   const location = useLocation();
   const queryClient = useQueryClient();
@@ -542,6 +546,11 @@ export default function ChatCopilot() {
         {/* Input Area */}
         <div className="px-6 pb-5 pt-2">
           <div className="max-w-3xl mx-auto space-y-1.5">
+            {isViewer && (
+              <div className="px-3 py-2 rounded-lg bg-warning/10 border border-warning/30 text-xs text-warning text-center">
+                Viewer access is read-only. Ask a workspace Admin to upgrade your role to run queries.
+              </div>
+            )}
             <div className="relative group">
               <div className="absolute -inset-1 bg-gradient-to-r from-primary/20 to-accent/20 rounded-2xl blur opacity-25 group-hover:opacity-50 transition duration-700" />
               <div className="relative glass-card p-2 flex items-end gap-2">
@@ -555,8 +564,8 @@ export default function ChatCopilot() {
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={uploadMutation.isPending}
-                  className="p-3 text-on-card hover:text-primary transition-colors disabled:opacity-50"
+                  disabled={isViewer || uploadMutation.isPending}
+                  className="p-3 text-on-card hover:text-primary transition-colors disabled:opacity-40"
                   title="Upload CSV, Excel, or Parquet (DuckDB)"
                 >
                   <Paperclip size={19} />
@@ -565,11 +574,16 @@ export default function ChatCopilot() {
                   ref={inputRef}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
+                  disabled={isViewer}
                   onKeyDown={(e) =>
-                    e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), submitQuestion())
+                    e.key === 'Enter' && !e.shiftKey && !isViewer && (e.preventDefault(), submitQuestion())
                   }
-                  className="flex-1 bg-transparent border-none focus:ring-0 text-white placeholder:text-on-card py-3 px-1 resize-none h-[54px] focus:outline-none text-sm"
-                  placeholder={`Ask a question or request a write (${activeDialect})...`}
+                  className="flex-1 bg-transparent border-none focus:ring-0 text-white placeholder:text-on-card py-3 px-1 resize-none h-[54px] focus:outline-none text-sm disabled:opacity-50"
+                  placeholder={
+                    isViewer
+                      ? 'Read-only viewer mode'
+                      : `Ask a question or request a write (${activeDialect})...`
+                  }
                 />
                 {isStreaming ? (
                   <button
@@ -584,7 +598,7 @@ export default function ChatCopilot() {
                   <button
                     type="button"
                     onClick={() => submitQuestion()}
-                    disabled={!input.trim()}
+                    disabled={isViewer || !input.trim()}
                     className="bg-primary text-white w-10 h-10 rounded-xl flex items-center justify-center hover:bg-primary-hover active:scale-95 transition-all shadow-lg shadow-primary/20 mb-1 mr-1 disabled:opacity-40 disabled:scale-100"
                     title="Send (Enter)"
                   >
@@ -718,24 +732,32 @@ export default function ChatCopilot() {
                 </label>
               )}
 
+              {pendingAction.status === 'pending' && !isAdmin && (
+                <div className="p-2 rounded bg-warning/15 border border-warning/30 text-[11px] text-warning">
+                  Admin Approval Required: Only a workspace Admin can approve &amp; execute writes (review in Admin &amp; Audit). Analysts may cancel below.
+                </div>
+              )}
+
               {pendingAction.status === 'pending' && (
                 <div className="flex gap-2 pt-2 border-t border-white/10">
                   <button
                     onClick={handleApproveAction}
                     disabled={
+                      !isAdmin ||
                       isActing ||
                       pendingAction.read_only_connection ||
                       (pendingAction.missing_where && !confirmUnfiltered)
                     }
                     className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-success text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                    title={!isAdmin ? 'Admin role required to approve & execute' : 'Approve & Execute'}
                   >
                     <CheckCircle2 size={14} />
                     {isActing ? 'Running...' : 'Approve & Execute'}
                   </button>
                   <button
                     onClick={handleRejectAction}
-                    disabled={isActing}
-                    className="px-3 py-2 rounded-lg bg-red-600 hover:bg-error text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                    disabled={isViewer || isActing}
+                    className="px-3 py-2 rounded-lg bg-red-600 hover:bg-error text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors disabled:opacity-50"
                   >
                     <XCircle size={14} />
                     Reject
@@ -746,8 +768,9 @@ export default function ChatCopilot() {
               {pendingAction.status === 'executed' && pendingAction.rollback_available && (
                 <button
                   onClick={handleRollbackAction}
-                  disabled={isActing}
-                  className="w-full py-2 rounded-lg bg-surface-high hover:bg-outline border border-white/10 text-on-surface text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
+                  disabled={!isAdmin || isActing}
+                  className="w-full py-2 rounded-lg bg-surface-high hover:bg-outline border border-white/10 text-on-surface text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                  title={!isAdmin ? 'Admin role required to roll back' : 'Rollback Changes'}
                 >
                   <Undo2 size={14} />
                   {isActing ? 'Rolling back...' : 'Rollback Changes'}
@@ -821,7 +844,7 @@ export default function ChatCopilot() {
         <div className="p-4 border-t border-white/10 bg-surface">
           <button
             onClick={handleExecuteDraft}
-            disabled={!draftSql?.trim() || isExecuting || isStreaming}
+            disabled={isViewer || !draftSql?.trim() || isExecuting || isStreaming}
             className="w-full bg-emerald-600 hover:bg-success text-white py-2.5 rounded-lg font-semibold text-sm flex justify-center gap-2 items-center disabled:opacity-45 disabled:grayscale transition-colors"
           >
             <Play size={16} />

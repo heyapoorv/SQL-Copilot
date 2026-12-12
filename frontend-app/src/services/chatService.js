@@ -97,4 +97,8 @@ export const chatService = {
   rollbackWrite: (actionId) => {
     return apiClient.post(`/execute/rollback/${encodeURIComponent(actionId)}`);
   },
+
+  listPendingActions: () => {
+    return apiClient.get('/execute/pending');
+  },
 };

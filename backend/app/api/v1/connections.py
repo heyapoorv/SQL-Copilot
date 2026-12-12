@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from app.connectors.duckdb_connector import load_uploaded_file_to_duckdb, sanitize_table_name
 from app.core.config import settings
 from app.core.security import AuthContext, get_current_auth, require_roles
+from app.services.audit_service import record_audit_event
 from app.services.connection_manager import connection_manager
 
 router = APIRouter()
@@ -53,6 +54,13 @@ async def create_connection(
             connection_url=request.connection_url,
             read_only=request.read_only,
             tenant_id=auth.tenant_id,
+        )
+        await record_audit_event(
+            action="connection.create",
+            auth=auth,
+            resource_type="connection",
+            resource_id=conn["id"],
+            details={"name": conn["name"], "dialect": conn["dialect"], "read_only": conn["read_only"]},
         )
         return {"success": True, "connection": conn}
     except ValueError as e:
@@ -106,6 +114,13 @@ async def upload_dataset_connection(
         tenant_id=auth.tenant_id,
         skip_test=True,
     )
+    await record_audit_event(
+        action="connection.upload_dataset",
+        auth=auth,
+        resource_type="connection",
+        resource_id=conn["id"],
+        details={"table_name": ingest_info["table_name"], "row_count": ingest_info["row_count"]},
+    )
     return {
         "success": True,
         "connection": conn,
@@ -128,6 +143,13 @@ async def update_connection(
             read_only=request.read_only,
             name=request.name,
         )
+        await record_audit_event(
+            action="connection.update",
+            auth=auth,
+            resource_type="connection",
+            resource_id=connection_id,
+            details={"read_only": updated.get("read_only"), "name": updated.get("name")},
+        )
         return {"success": True, "connection": updated}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -144,6 +166,12 @@ async def delete_connection(
         )
         if not deleted:
             raise HTTPException(status_code=404, detail="Connection not found")
+        await record_audit_event(
+            action="connection.delete",
+            auth=auth,
+            resource_type="connection",
+            resource_id=connection_id,
+        )
         return {"success": True, "deleted_id": connection_id}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

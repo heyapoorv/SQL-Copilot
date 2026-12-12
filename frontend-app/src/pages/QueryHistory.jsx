@@ -9,7 +9,8 @@ import { useAppStore } from '../store/useAppStore';
 export default function QueryHistory() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { loadSession } = useAppStore();
+  const { loadSession, currentUser } = useAppStore();
+  const canAnalyze = (currentUser?.role || 'admin') !== 'viewer';
   const [search, setSearch] = useState('');
 
   const { data: historyData, isLoading, isError, error } = useQuery({
@@ -145,14 +146,16 @@ export default function QueryHistory() {
                       <Play className="w-3.5 h-3.5" />
                       Resume in Chat
                     </button>
-                    <button
-                      onClick={() => deleteMutation.mutate(session.session_id)}
-                      disabled={deleteMutation.isPending}
-                      className="p-1.5 rounded-lg text-on-card hover:text-error hover:bg-error/10 transition-colors"
-                      title="Delete session"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {canAnalyze && (
+                      <button
+                        onClick={() => deleteMutation.mutate(session.session_id)}
+                        disabled={deleteMutation.isPending}
+                        className="p-1.5 rounded-lg text-on-card hover:text-error hover:bg-error/10 transition-colors"
+                        title="Delete session"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </header>
 

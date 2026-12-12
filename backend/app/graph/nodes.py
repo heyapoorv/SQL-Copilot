@@ -198,6 +198,7 @@ class ConfirmationNode(BaseNode):
         connection_id = state.get("connection_id") or state.get("metadata", {}).get("connection_id") or "default"
         tenant_id = state.get("tenant_id") or state.get("metadata", {}).get("tenant_id") or "default"
         user_id = state.get("user_id") or state.get("metadata", {}).get("user_id") or "local-dev"
+        user_email = state.get("metadata", {}).get("user_email")
         session_id = state.get("metadata", {}).get("session_id", "default")
         dialect = state.get("dialect") or "postgresql"
 
@@ -224,6 +225,7 @@ class ConfirmationNode(BaseNode):
                             id=action_id,
                             tenant_id=tenant_id,
                             user_id=user_id,
+                            proposed_by_email=user_email,
                             session_id=session_id,
                             connection_id=connection_id,
                             dialect=dialect,

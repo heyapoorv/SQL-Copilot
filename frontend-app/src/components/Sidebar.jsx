@@ -8,6 +8,7 @@ import {
   History,
   Network,
   Settings,
+  ShieldCheck,
   LogOut,
   Plus,
   Terminal,
@@ -44,7 +45,13 @@ export default function Sidebar() {
   const { data: wsData } = useQuery({
     queryKey: ['workspaces', currentUser?.tenant_id],
     queryFn: workspaceService.listWorkspaces,
+    refetchInterval: 30000,
   });
+
+  const canViewAdmin = currentUser?.role === 'admin' || currentUser?.is_superuser;
+  const visibleNavItems = canViewAdmin
+    ? [...navItems, { name: 'Admin & Audit', icon: ShieldCheck, path: '/admin' }]
+    : navItems;
 
   const workspaceList = wsData?.workspaces || workspaces || [];
   const activeWsId = wsData?.active_workspace_id || currentUser?.tenant_id || 'default';
@@ -165,7 +172,7 @@ export default function Sidebar() {
 
         {/* Navigation Links */}
         <nav aria-label="Workspace navigation" className="flex flex-col gap-1">
-          {navItems.map((item) => (
+          {visibleNavItems.map((item) => (
             <NavLink
               key={item.name}
               to={item.path}

@@ -17,7 +17,8 @@ import { useAppStore } from '../store/useAppStore';
 import { downloadCsv } from '../utils/csvExport';
 
 export default function DatabaseExplorer() {
-  const { activeConnection } = useAppStore();
+  const { activeConnection, currentUser } = useAppStore();
+  const canAnalyze = (currentUser?.role || 'admin') !== 'viewer';
   const navigate = useNavigate();
   const [selectedTable, setSelectedTable] = useState(null);
   const [tableFilter, setTableFilter] = useState('');
@@ -78,15 +79,17 @@ export default function DatabaseExplorer() {
         <div className="p-4 border-b border-white/10 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-white truncate">Tables ({schemaData?.length || 0})</h2>
-            <button
-              onClick={() => indexSchemaMutation.mutate()}
-              disabled={indexSchemaMutation.isPending}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-accent/15 border border-accent/30 text-purple-200 hover:bg-accent/25 text-[11px] font-medium transition-colors shrink-0"
-              title="Index Schema into Pinecone"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${indexSchemaMutation.isPending ? 'animate-spin' : ''}`} />
-              <span>Index</span>
-            </button>
+            {canAnalyze && (
+              <button
+                onClick={() => indexSchemaMutation.mutate()}
+                disabled={indexSchemaMutation.isPending}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-accent/15 border border-accent/30 text-purple-200 hover:bg-accent/25 text-[11px] font-medium transition-colors shrink-0"
+                title="Index Schema into Pinecone"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${indexSchemaMutation.isPending ? 'animate-spin' : ''}`} />
+                <span>Index</span>
+              </button>
+            )}
           </div>
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-on-card absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -139,19 +142,21 @@ export default function DatabaseExplorer() {
                   {activeTableMeta.schema}
                 </span>
               </div>
-              <button
-                onClick={() =>
-                  navigate('/app', {
-                    state: {
-                      prefillPrompt: `Summarize key metrics and show top 10 rows from ${selectedTable}`,
-                    },
-                  })
-                }
-                className="px-3.5 py-2 rounded-lg bg-primary-hover hover:bg-primary text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors shrink-0"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                Ask AI about this table
-              </button>
+              {canAnalyze && (
+                <button
+                  onClick={() =>
+                    navigate('/app', {
+                      state: {
+                        prefillPrompt: `Summarize key metrics and show top 10 rows from ${selectedTable}`,
+                      },
+                    })
+                  }
+                  className="px-3.5 py-2 rounded-lg bg-primary-hover hover:bg-primary text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Ask AI about this table
+                </button>
+              )}
             </div>
 
             <div className="flex-1 overflow-auto p-6 space-y-6">

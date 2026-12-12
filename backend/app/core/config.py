@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     API_AUTH_TOKEN: Optional[str] = None
     JWT_SECRET_KEY: Optional[str] = None
     JWT_ALGORITHM: str = "HS256"
+    SUPER_ADMIN_EMAIL: str = "abc@gmail.com"
     CONNECTION_ENCRYPTION_KEY: Optional[str] = None
     ALLOW_PRIVATE_DB_HOSTS: bool = True
     ALLOW_SQLITE_CONNECTIONS: bool = True
