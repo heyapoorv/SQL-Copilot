@@ -1,0 +1,47 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+!.env.prod.example
+*.pem
+*.key
+*.crt
+
+# Python & Tests
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local Databases & Uploaded Data
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.duckdb
+*.duckdb.*
+data/
+backend/data/
+
+# Node / Frontend
+node_modules/
+frontend-app/dist/
+frontend-app/.vite/
+*.local
+*.log
+logs/
+
+# Scratch Notes, Screenshots & IDE
+notes.txt
+Outputs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,14 @@
+[
+  {
+    "question": "Show top 5 customers by revenue",
+    "expected_tables": ["customers", "orders"],
+    "expected_intent": "analytics",
+    "complexity": "medium"
+  },
+  {
+    "question": "What columns are in the users table?",
+    "expected_tables": [],
+    "expected_intent": "schema_lookup",
+    "complexity": "low"
+  }
+]
